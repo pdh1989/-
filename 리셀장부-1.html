@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#0A0A0A" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="리셀 장부" />
+  <title>리셀 장부</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0A0A0A; font-family: -apple-system, "Apple SD Gothic Neo", sans-serif; }
+    #root { max-width: 480px; margin: 0 auto; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script type="text/babel">
+    const { useState, useMemo, useEffect } = React;
+
+const CARD_COLORS = {
+  "롯데카드": "#ED1C24", "신한카드": "#0046FF", "삼성카드": "#1428A0",
+  "현대카드": "#888888", "KB국민카드": "#FFBC00", "우리카드": "#007CC2",
+  "하나카드": "#009B77", "BC카드": "#FF6600", "NH농협카드": "#4CAF50",
+};
+const cardColor = (card) => {
+  for (const [k, v] of Object.entries(CARD_COLORS))
+    if (card?.includes(k.replace("카드", ""))) return v;
+  return "#666";
+};
+
+const todayStr = () => new Date().toISOString().slice(0, 10);
+const fmt = (n) => Number(n || 0).toLocaleString("ko-KR") + "원";
+const fmtPct = (n) => (n >= 0 ? "+" : "") + (n * 100).toFixed(1) + "%";
+const getWeekKey = (d) => { const dt = new Date(d), mon = new Date(dt); mon.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); return mon.toISOString().slice(0, 10); };
+const getMonthKey = (d) => d.slice(0, 7);
+
+const emptyBuy = () => ({ id: null, type: "buy", date: todayStr(), store: "", card: "", brand: "", model: "", size: "", qty: "1", totalPrice: "" });
+
+// 매입 정보를 그대로 복사해서 판매 폼 초기값 생성
+const buyToSell = (buy) => ({
+  id: null, type: "sell",
+  date: todayStr(),
+  store: "",           // 판매처는 새로 입력
+  card: buy.card,      // 카드 그대로
+  brand: buy.brand,
+  model: buy.model,
+  size: buy.size,
+  qty: buy.qty,
+  salePrice: "",
+  buyPrice: buy.totalPrice,   // 매입금액 자동입력
+  buyId: buy.id,              // 어떤 매입건인지 연결
+});
+
+const IS = { width: "100%", background: "#1E1E1E", border: "1px solid #2A2A2A", borderRadius: 10, padding: "11px 14px", color: "#F0F0F0", fontSize: 14, outline: "none", boxSizing: "border-box" };
+const FL = ({ children }) => <div style={{ fontSize: 11, color: "#555", fontWeight: 600, marginBottom: 5, marginTop: 12 }}>{children}</div>;
+
+function Cell({ label, value, color }) {
+  return (
+    <div style={{ background: "#0A0A0A", borderRadius: 8, padding: "8px 10px" }}>
+      <div style={{ fontSize: 10, color: "#333", marginBottom: 3 }}>{label}</div>
+      <div style={{ fontSize: 13, fontWeight: 700, color: color || "#D0D0D0", wordBreak: "break-all" }}>{value || "—"}</div>
+    </div>
+  );
+}
+
+function Sheet({ title, accent, children, onSave, onClose }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "#000000CC", zIndex: 100, display: "flex", alignItems: "flex-end" }}>
+      <div style={{ background: "#161616", width: "100%", borderRadius: "20px 20px 0 0", padding: "20px 20px 36px", maxHeight: "93vh", overflowY: "auto", boxSizing: "border-box" }}>
+        <div style={{ width: 36, height: 4, background: "#2A2A2A", borderRadius: 2, margin: "0 auto 16px" }} />
+        <div style={{ fontSize: 16, fontWeight: 700, color: "#F0F0F0", marginBottom: 4 }}>{title}</div>
+        {children}
+        <button onClick={onSave} style={{ width: "100%", padding: 14, background: accent, border: "none", borderRadius: 12, color: "#fff", fontWeight: 700, fontSize: 15, cursor: "pointer", marginTop: 20 }}>저장</button>
+        <button onClick={onClose} style={{ width: "100%", padding: 11, background: "transparent", border: "none", color: "#444", fontSize: 14, cursor: "pointer", marginTop: 6 }}>취소</button>
+      </div>
+    </div>
+  );
+}
+
+// ── 매입 폼 ──────────────────────────────────────────────────────
+function BuyForm({ init, onSave, onClose }) {
+  const [f, setF] = useState(init);
+  const s = (k, v) => setF(p => ({ ...p, [k]: v }));
+  const qty = parseInt(f.qty) || 0;
+  const total = parseInt(String(f.totalPrice).replace(/,/g, "")) || 0;
+  const unit = qty > 0 && total > 0 ? Math.round(total / qty) : 0;
+
+  return (
+    <Sheet title={init.id ? "📦 매입 수정" : "📦 매입 추가"} accent="#2563EB" onClose={onClose}
+      onSave={() => onSave({ ...f, qty: qty || 1, totalPrice: total })}>
+      <FL>날짜</FL>
+        <input type="date" value={f.date} onChange={e => s("date", e.target.value)} style={IS} />
+      <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ flex: 1 }}><FL>소싱처</FL><input value={f.store} onChange={e => s("store", e.target.value)} placeholder="무신사, 크림…" style={IS} /></div>
+        <div style={{ flex: 1 }}><FL>카드</FL><input value={f.card} onChange={e => s("card", e.target.value)} placeholder="롯데카드…" style={IS} /></div>
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ flex: 1 }}><FL>브랜드</FL><input value={f.brand} onChange={e => s("brand", e.target.value)} placeholder="나이키…" style={IS} /></div>
+        <div style={{ flex: 1 }}><FL>사이즈</FL><input value={f.size} onChange={e => s("size", e.target.value)} placeholder="270…" style={IS} /></div>
+      </div>
+      <FL>모델명</FL>
+      <input value={f.model} onChange={e => s("model", e.target.value)} placeholder="Air Force 1, Dunk Low…" style={IS} />
+      <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ flex: 1 }}><FL>수량 (개)</FL><input type="number" min="1" value={f.qty} onChange={e => s("qty", e.target.value)} style={IS} /></div>
+        <div style={{ flex: 1 }}><FL>총 매입금액</FL><input type="number" value={f.totalPrice} onChange={e => s("totalPrice", e.target.value)} placeholder="150000" style={IS} /></div>
+      </div>
+      <div style={{ background: "#0F0F0F", borderRadius: 10, padding: "12px 16px", marginTop: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span style={{ fontSize: 12, color: "#444" }}>개당 단가 (자동계산)</span>
+        <span style={{ fontSize: 18, fontWeight: 700, color: unit > 0 ? "#10B981" : "#333" }}>{unit > 0 ? fmt(unit) : "—"}</span>
+      </div>
+    </Sheet>
+  );
+}
+
+// ── 판매 폼 (매입정보 자동입력) ──────────────────────────────────
+function SellForm({ init, onSave, onClose }) {
+  const [f, setF] = useState({ ...init, sellQty: init.sellQty || "1" });
+  const s = (k, v) => setF(p => ({ ...p, [k]: v }));
+
+  const sellQty  = parseInt(f.sellQty) || 1;
+  const totalBuyQty = parseInt(f.qty) || 1;                              // 매입 총수량
+  const saleEach = parseInt(String(f.salePrice).replace(/,/g, "")) || 0; // 개당 판매가
+  const buyEach  = totalBuyQty > 0
+    ? Math.round((parseInt(String(f.buyPrice).replace(/,/g, "")) || 0) / totalBuyQty)
+    : 0;                                                                   // 개당 매입가
+
+  const totalSale   = saleEach * sellQty;
+  const totalBuyCost = buyEach * sellQty;
+  const profit      = totalSale && totalBuyCost ? totalSale - totalBuyCost : 0;
+  const profitEach  = sellQty > 0 ? Math.round(profit / sellQty) : 0;
+  const margin      = totalBuyCost > 0 && profit !== 0 ? profit / totalBuyCost : 0;
+  const remaining   = totalBuyQty - sellQty;
+
+  const borderColor = profit > 0 ? "#065f46" : profit < 0 ? "#7f1d1d" : "#1A1A1A";
+
+  return (
+    <Sheet title={init.id ? "💰 판매 수정" : "💰 판매 추가"} accent="#9D174D" onClose={onClose}
+      onSave={() => onSave({ ...f, sellQty, salePrice: saleEach, buyPrice: parseInt(String(f.buyPrice).replace(/,/g,""))||0 })}>
+
+      {/* 매입 정보 미리보기 */}
+      {(f.brand || f.model) && (
+        <div style={{ background: "#1D1A2E", border: "1px solid #2D2A4E", borderRadius: 12, padding: "12px 14px", marginTop: 12, marginBottom: 4 }}>
+          <div style={{ fontSize: 11, color: "#6D5FD5", fontWeight: 700, marginBottom: 8 }}>📦 연결된 매입 정보</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+            <Cell label="브랜드" value={f.brand} color="#818CF8" />
+            <Cell label="모델명" value={f.model} color="#C0C0C0" />
+            <Cell label="사이즈" value={f.size} color="#60A5FA" />
+            <Cell label="매입 총수량" value={`${totalBuyQty}개`} color="#60A5FA" />
+            <Cell label="카드" value={f.card} color={cardColor(f.card)} />
+            <Cell label="개당 매입가" value={fmt(buyEach)} color="#A78BFA" />
+          </div>
+        </div>
+      )}
+
+      <FL>판매 날짜</FL>
+      <input type="date" value={f.date} onChange={e => s("date", e.target.value)} style={IS} />
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ flex: 1 }}><FL>판매처</FL><input value={f.store} onChange={e => s("store", e.target.value)} placeholder="크림, 번개장터…" style={IS} /></div>
+        <div style={{ flex: 1 }}><FL>카드</FL><input value={f.card} onChange={e => s("card", e.target.value)} placeholder="롯데카드…" style={IS} /></div>
+      </div>
+
+      {/* 판매 수량 */}
+      <FL>판매 수량</FL>
+      <input type="number" min="1" value={f.sellQty}
+        onChange={e => s("sellQty", e.target.value)}
+        style={{ ...IS, fontSize: 18, fontWeight: 700, color: "#60A5FA" }} />
+
+      {/* 잔여 수량 표시 */}
+      {totalBuyQty > 0 && (
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <div style={{ flex: 1, background: "#0A0A0A", borderRadius: 8, padding: "8px 12px", display: "flex", justifyContent: "space-between" }}>
+            <span style={{ fontSize: 11, color: "#444" }}>매입 총수량</span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#60A5FA" }}>{totalBuyQty}개</span>
+          </div>
+          <div style={{ flex: 1, background: "#0A0A0A", borderRadius: 8, padding: "8px 12px", display: "flex", justifyContent: "space-between" }}>
+            <span style={{ fontSize: 11, color: "#444" }}>판매 후 잔여</span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: remaining > 0 ? "#F59E0B" : "#10B981" }}>{remaining >= 0 ? remaining : 0}개</span>
+          </div>
+        </div>
+      )}
+
+      <FL>개당 판매금액</FL>
+      <input type="number" value={f.salePrice} onChange={e => s("salePrice", e.target.value)}
+        placeholder="개당 판매금액 입력…" style={{ ...IS, fontSize: 16, fontWeight: 700 }} />
+
+      <FL>총 매입금액 (자동입력 · 수정 가능)</FL>
+      <input type="number" value={f.buyPrice} onChange={e => s("buyPrice", e.target.value)} style={{ ...IS, color: "#A78BFA" }} />
+
+      {/* 자동계산 결과 */}
+      <div style={{ background: "#0F0F0F", borderRadius: 12, padding: "16px", marginTop: 16, border: `1px solid ${borderColor}` }}>
+        <div style={{ fontSize: 11, color: "#444", fontWeight: 700, marginBottom: 12 }}>
+          📊 자동 계산 — 판매 {sellQty}개 기준
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+          <div style={{ background: "#111", borderRadius: 8, padding: "10px", textAlign: "center" }}>
+            <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>총 판매금액</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "#F472B6" }}>{totalSale ? fmt(totalSale) : "—"}</div>
+          </div>
+          <div style={{ background: "#111", borderRadius: 8, padding: "10px", textAlign: "center" }}>
+            <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>총 매입원가</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "#A78BFA" }}>{totalBuyCost ? fmt(totalBuyCost) : "—"}</div>
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+          <div style={{ background: "#111", borderRadius: 8, padding: "10px", textAlign: "center" }}>
+            <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>총 이익</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: profit > 0 ? "#10B981" : profit < 0 ? "#EF4444" : "#333" }}>{profit ? fmt(profit) : "—"}</div>
+          </div>
+          <div style={{ background: "#111", borderRadius: 8, padding: "10px", textAlign: "center" }}>
+            <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>개당 이익</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: profit > 0 ? "#34D399" : profit < 0 ? "#EF4444" : "#333" }}>{profitEach ? fmt(profitEach) : "—"}</div>
+          </div>
+          <div style={{ background: "#111", borderRadius: 8, padding: "10px", textAlign: "center" }}>
+            <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>마진율</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: margin > 0 ? "#F59E0B" : margin < 0 ? "#EF4444" : "#333" }}>{margin ? fmtPct(margin) : "—"}</div>
+          </div>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+// ── 매입 카드 ────────────────────────────────────────────────────
+function BuyCard({ e, onEdit, onDelete, onSell, soldQty }) {
+  const unit = e.qty > 0 ? Math.round(e.totalPrice / e.qty) : 0;
+  const totalQty = parseInt(e.qty) || 0;
+  const remaining = Math.max(0, totalQty - soldQty);
+  const soldPct = totalQty > 0 ? soldQty / totalQty : 0;
+  const stockColor = remaining === 0 ? "#EF4444" : remaining <= totalQty * 0.3 ? "#F59E0B" : "#10B981";
+
+  return (
+    <div style={{ background: "#0D1117", border: `1px solid ${remaining === 0 ? "#3D1A1A" : "#1E3A5F"}`, borderRadius: 14, padding: "14px", marginBottom: 10 }}>
+      {/* 상단 */}
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 12 }}>
+        <div style={{ width: 3, height: 38, background: remaining === 0 ? "#EF4444" : "#2563EB", borderRadius: 2, marginRight: 10, flexShrink: 0 }} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 9px", borderRadius: 20, background: "#1D4ED833", color: "#60A5FA" }}>매입</span>
+            {e.brand && <span style={{ fontSize: 13, color: "#818CF8", fontWeight: 700 }}>{e.brand}</span>}
+            {e.size && <span style={{ fontSize: 11, color: "#4B5563", background: "#1F2937", padding: "1px 8px", borderRadius: 10 }}>{e.size}</span>}
+          </div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: "#F0F0F0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.model || "—"}</div>
+        </div>
+        <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+          <button onClick={() => onEdit(e)} style={btnS("#1F2937","#4B5563")}>수정</button>
+          <button onClick={() => onDelete(e.id)} style={btnS("#2A1010","#EF4444")}>삭제</button>
+        </div>
+      </div>
+
+      {/* 재고 현황 바 */}
+      <div style={{ background: "#0A0A0A", borderRadius: 10, padding: "10px 12px", marginBottom: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 7 }}>
+          <span style={{ fontSize: 11, color: "#555", fontWeight: 600 }}>재고 현황</span>
+          <span style={{ fontSize: 13, fontWeight: 800, color: stockColor }}>
+            {remaining === 0 ? "품절" : `${totalQty}개 중 ${remaining}개 남음`}
+          </span>
+        </div>
+        {/* 프로그레스 바 */}
+        <div style={{ height: 6, background: "#1F2937", borderRadius: 3, overflow: "hidden" }}>
+          <div style={{ height: "100%", width: `${soldPct * 100}%`, background: remaining === 0 ? "#EF4444" : "#F59E0B", borderRadius: 3, transition: "width 0.4s ease" }} />
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", marginTop: 5 }}>
+          <span style={{ fontSize: 10, color: "#F59E0B" }}>판매 {soldQty}개</span>
+          <span style={{ fontSize: 10, color: stockColor }}>잔여 {remaining}개</span>
+        </div>
+      </div>
+
+      {/* 정보 그리드 */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6, marginBottom: 12 }}>
+        <Cell label="소싱처" value={e.store} color="#818CF8" />
+        <Cell label="카드" value={e.card?.replace("카드","")} color={cardColor(e.card)} />
+        <Cell label="총금액" value={fmt(e.totalPrice)} color="#E0E0E0" />
+        <Cell label="개당단가" value={fmt(unit)} color="#10B981" />
+      </div>
+
+      {/* 판매 등록 버튼 */}
+      {remaining > 0 && (
+        <button onClick={() => onSell(e)} style={{
+          width: "100%", padding: "10px 0", background: "linear-gradient(135deg, #9D174D, #7C3AED)",
+          border: "none", borderRadius: 10, color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer",
+        }}>
+          💰 이 매입건 판매 등록
+        </button>
+      )}
+      {remaining === 0 && (
+        <div style={{ width: "100%", padding: "10px 0", background: "#1A1A1A", border: "1px solid #2A2A2A", borderRadius: 10, color: "#444", fontWeight: 700, fontSize: 13, textAlign: "center" }}>
+          ✅ 전량 판매 완료
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── 판매 카드 ────────────────────────────────────────────────────
+function SellCard({ e, onEdit, onDelete }) {
+  const sellQty    = e.sellQty || 1;
+  const totalBuyQty = parseInt(e.qty) || 1;
+  const buyEach    = totalBuyQty > 0 ? Math.round(e.buyPrice / totalBuyQty) : 0;
+  const totalSale  = e.salePrice * sellQty;
+  const totalCost  = buyEach * sellQty;
+  const profit     = totalSale - totalCost;
+  const profitEach = sellQty > 0 ? Math.round(profit / sellQty) : 0;
+  const margin     = totalCost > 0 ? profit / totalCost : 0;
+  const remaining  = totalBuyQty - sellQty;
+
+  return (
+    <div style={{ background: "#120A0F", border: "1px solid #4C1D3A", borderRadius: 14, padding: "14px", marginBottom: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 12 }}>
+        <div style={{ width: 3, height: 38, background: "#EC4899", borderRadius: 2, marginRight: 10, flexShrink: 0 }} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 9px", borderRadius: 20, background: "#BE185D33", color: "#F472B6" }}>판매</span>
+            {e.brand && <span style={{ fontSize: 13, color: "#C084FC", fontWeight: 700 }}>{e.brand}</span>}
+            {e.size && <span style={{ fontSize: 11, color: "#4B5563", background: "#1F2937", padding: "1px 8px", borderRadius: 10 }}>{e.size}</span>}
+            <span style={{ fontSize: 11, color: "#1D4ED8", background: "#1D4ED822", padding: "1px 8px", borderRadius: 10, fontWeight: 700 }}>{sellQty}개 판매</span>
+            {remaining > 0 && <span style={{ fontSize: 11, color: "#F59E0B", background: "#78350F22", padding: "1px 8px", borderRadius: 10 }}>잔여 {remaining}개</span>}
+          </div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: "#F0F0F0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.model || "—"}</div>
+        </div>
+        <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+          <button onClick={() => onEdit(e)} style={btnS("#1F2937","#4B5563")}>수정</button>
+          <button onClick={() => onDelete(e.id)} style={btnS("#2A1010","#EF4444")}>삭제</button>
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6, marginBottom: 8 }}>
+        <Cell label="판매처" value={e.store} color="#F472B6" />
+        <Cell label="카드" value={e.card?.replace("카드","")} color={cardColor(e.card)} />
+        <Cell label="개당 판매가" value={fmt(e.salePrice)} color="#F472B6" />
+        <Cell label="개당 매입가" value={fmt(buyEach)} color="#A78BFA" />
+      </div>
+      {/* 수익 하이라이트 */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6, background: "#0A0A0A", borderRadius: 10, padding: "12px" }}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>총 이익</div>
+          <div style={{ fontSize: 14, fontWeight: 800, color: profit >= 0 ? "#10B981" : "#EF4444" }}>{fmt(profit)}</div>
+        </div>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>개당 이익</div>
+          <div style={{ fontSize: 14, fontWeight: 800, color: profitEach >= 0 ? "#34D399" : "#EF4444" }}>{fmt(profitEach)}</div>
+        </div>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>마진율</div>
+          <div style={{ fontSize: 14, fontWeight: 800, color: margin >= 0 ? "#F59E0B" : "#EF4444" }}>{fmtPct(margin)}</div>
+        </div>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>총 판매액</div>
+          <div style={{ fontSize: 14, fontWeight: 800, color: "#F472B6" }}>{fmt(totalSale)}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const btnS = (bg, c) => ({ padding: "4px 10px", background: bg, border: `1px solid ${c}44`, borderRadius: 6, color: c, fontSize: 11, cursor: "pointer" });
+
+// ── 기간 바 ──────────────────────────────────────────────────────
+function PeriodBar({ label, buyAmt, sellAmt, qty }) {
+  const profit = sellAmt - buyAmt;
+  const margin = buyAmt > 0 ? profit / buyAmt : 0;
+  return (
+    <div style={{ background: "#111", borderRadius: 12, padding: "14px 16px", marginBottom: 10, border: "1px solid #1A1A1A" }}>
+      <div style={{ fontSize: 12, color: "#F59E0B", fontWeight: 700, marginBottom: 10 }}>{label}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 6 }}>
+        <Cell label="매입합계" value={fmt(buyAmt)} color="#60A5FA" />
+        <Cell label="판매합계" value={fmt(sellAmt)} color="#F472B6" />
+        <Cell label="수익" value={fmt(profit)} color={profit >= 0 ? "#10B981" : "#EF4444"} />
+        <Cell label="마진율" value={fmtPct(margin)} color={margin >= 0 ? "#F59E0B" : "#EF4444"} />
+        <Cell label="수량" value={`${qty}개`} color="#A78BFA" />
+      </div>
+    </div>
+  );
+}
+
+function Empty({ icon, text, sub }) {
+  return (
+    <div style={{ textAlign: "center", padding: "60px 20px" }}>
+      <div style={{ fontSize: 40, marginBottom: 10 }}>{icon}</div>
+      <div style={{ fontSize: 14, fontWeight: 600, color: "#2A2A2A" }}>{text}</div>
+      {sub && <div style={{ fontSize: 12, color: "#222", marginTop: 4 }}>{sub}</div>}
+    </div>
+  );
+}
+
+// ── 메인 ────────────────────────────────────────────────────────
+function App() {
+  const [entries, setEntries] = useState([]);
+  const [modal, setModal] = useState(null);
+  const KEY = "resell_data_v3";
+
+  const getStorage = async () => {
+    // Capacitor Preferences (네이티브 앱)
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences) {
+      const { Preferences } = window.Capacitor.Plugins;
+      const { value } = await Preferences.get({ key: KEY });
+      return value ? JSON.parse(value) : [];
+    }
+    // 웹 브라우저 fallback
+    try { const d = localStorage.getItem(KEY); if (d) return JSON.parse(d); } catch {}
+    return [];
+  };
+
+  const setStorage = async (list) => {
+    const json = JSON.stringify(list);
+    // Capacitor Preferences (네이티브 앱)
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences) {
+      const { Preferences } = window.Capacitor.Plugins;
+      await Preferences.set({ key: KEY, value: json });
+    }
+    // 웹 브라우저 fallback
+    try { localStorage.setItem(KEY, json); } catch {}
+  };
+
+  useEffect(() => {
+    getStorage().then(data => {
+      if (data && data.length > 0) {
+        setEntries(data.sort((a,b) => b.date.localeCompare(a.date)));
+      }
+    });
+  }, []);
+
+  const saveEntries = (list) => {
+    setEntries(list);
+    setStorage(list);
+  };
+  const [tab, setTab] = useState("장부");
+  const [ledgerView, setLedgerView] = useState("매입");
+  const [periodTab, setPeriodTab] = useState("일별");
+  const [searchQ, setSearchQ] = useState("");
+
+  const save = (entry) => {
+    const e = { ...entry, id: entry.id || Date.now() + Math.random() };
+    setEntries(prev => [...prev.filter(x => x.id !== e.id), e].sort((a, b) => b.date.localeCompare(a.date)));
+    setModal(null);
+  };
+  const del = (id) => setEntries(prev => prev.filter(e => e.id !== id));
+
+  const editEntry = (e) => {
+    if (e.type === "buy") setModal({ type: "buy", data: { ...e } });
+    else setModal({ type: "sell", data: { ...e } });
+  };
+
+  // 매입건 → 판매 등록: 매입 정보 그대로 복사
+  const openSellFromBuy = (buy) => {
+    setModal({ type: "sell", data: buyToSell(buy) });
+  };
+
+  // 필터링
+  const filtered = useMemo(() => {
+    return entries.filter(e => e.type === (ledgerView === "매입" ? "buy" : "sell"));
+  }, [entries, ledgerView]);
+
+  // 날짜별 그룹
+  const grouped = useMemo(() => {
+    const g = {};
+    filtered.forEach(e => { if (!g[e.date]) g[e.date] = []; g[e.date].push(e); });
+    return Object.entries(g).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filtered]);
+
+  // 기간별
+  const periodData = useMemo(() => {
+    const today = todayStr();
+    const getKey = (d) => periodTab === "일별" ? d : periodTab === "주별" ? getWeekKey(d) : getMonthKey(d);
+    const buckets = {};
+    entries.forEach(e => {
+      const k = getKey(e.date);
+      if (!buckets[k]) buckets[k] = { buyAmt: 0, sellAmt: 0, qty: 0 };
+      if (e.type === "buy") { buckets[k].buyAmt += e.totalPrice; buckets[k].qty += e.qty; }
+      else buckets[k].sellAmt += e.salePrice;
+    });
+    return Object.entries(buckets).sort((a, b) => b[0].localeCompare(a[0])).map(([key, d]) => {
+      const thisWeek = getWeekKey(today), thisMonth = getMonthKey(today);
+      let label;
+      if (periodTab === "일별") label = key === today ? `🔥 오늘 (${key})` : `📅 ${key}`;
+      else if (periodTab === "주별") { const end = new Date(key); end.setDate(end.getDate() + 6); label = (key === thisWeek ? "🔥 이번주  " : "📅 ") + `${key} ~ ${end.toISOString().slice(0,10)}`; }
+      else { const [y, m] = key.split("-"); label = (key === thisMonth ? "🔥 이번달  " : "📅 ") + `${y}년 ${parseInt(m)}월`; }
+      return { key, label, ...d };
+    });
+  }, [entries, periodTab]);
+
+  // 검색
+  const searchRes = useMemo(() => {
+    if (!searchQ.trim()) return [];
+    const q = searchQ.toLowerCase();
+    return entries.filter(e => e.model?.toLowerCase().includes(q) || e.brand?.toLowerCase().includes(q) || e.store?.toLowerCase().includes(q));
+  }, [entries, searchQ]);
+
+  // 통계
+  const stats = useMemo(() => {
+    const buys = entries.filter(e => e.type === "buy");
+    const sells = entries.filter(e => e.type === "sell");
+    const totalBuy = buys.reduce((s, e) => s + e.totalPrice, 0);
+    const totalSell = sells.reduce((s, e) => s + (e.salePrice * (e.sellQty || 1)), 0);
+    const totalProfit = sells.reduce((s, e) => {
+      const sq = e.sellQty || 1;
+      const bq = parseInt(e.qty) || 1;
+      const buyEach = bq > 0 ? Math.round(e.buyPrice / bq) : 0;
+      return s + (e.salePrice * sq) - (buyEach * sq);
+    }, 0);
+    const totalBuyRef = sells.reduce((s, e) => {
+      const sq = e.sellQty || 1;
+      const bq = parseInt(e.qty) || 1;
+      const buyEach = bq > 0 ? Math.round(e.buyPrice / bq) : 0;
+      return s + (buyEach * sq);
+    }, 0);
+    const margin = totalBuyRef > 0 ? totalProfit / totalBuyRef : 0;
+    const qty = buys.reduce((s, e) => s + e.qty, 0);
+    const byBrand = {};
+    buys.forEach(e => { if (!e.brand) return; if (!byBrand[e.brand]) byBrand[e.brand] = { qty: 0, amt: 0 }; byBrand[e.brand].qty += e.qty; byBrand[e.brand].amt += e.totalPrice; });
+    return { totalBuy, totalSell, totalProfit, margin, qty, byBrand };
+  }, [entries]);
+
+  const TABS = ["장부", "기간별", "검색", "통계", "카드별"];
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#0A0A0A", color: "#F0F0F0", fontFamily: "'Pretendard','Apple SD Gothic Neo',sans-serif", paddingBottom: 100 }}>
+
+      {/* 헤더 */}
+      <div style={{ background: "#111", borderBottom: "1px solid #1A1A1A", padding: "14px 18px", display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ width: 32, height: 32, background: "linear-gradient(135deg,#6D28D9,#DB2777)", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>📦</div>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>리셀 장부</div>
+          <div style={{ fontSize: 11, color: "#333", marginTop: 1 }}>
+            매입 {entries.filter(e=>e.type==="buy").length}건 · 판매 {entries.filter(e=>e.type==="sell").length}건
+          </div>
+        </div>
+      </div>
+
+      {/* 탭바 */}
+      <div style={{ background: "#111", borderBottom: "1px solid #1A1A1A", display: "flex" }}>
+        {TABS.map(t => (
+          <button key={t} onClick={() => setTab(t)} style={{ flex: 1, padding: "11px 0", background: "transparent", border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600, color: tab === t ? "#A78BFA" : "#333", borderBottom: tab === t ? "2px solid #7C3AED" : "2px solid transparent" }}>{t}</button>
+        ))}
+      </div>
+
+      {/* ── 장부 ── */}
+      {tab === "장부" && (
+        <div style={{ padding: "14px 16px" }}>
+          {/* 전체/매입/판매 필터 */}
+          <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+            {["매입", "판매"].map(v => (
+              <button key={v} onClick={() => setLedgerView(v)} style={{
+                flex: 1, padding: "9px 0", borderRadius: 10, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 700,
+                background: ledgerView === v ? (v === "매입" ? "#1D4ED8" : "#9D174D") : "#1A1A1A",
+                color: ledgerView === v ? "#fff" : "#444",
+              }}>{v}</button>
+            ))}
+          </div>
+
+          {filtered.length === 0
+            ? <Empty icon={ledgerView === "매입" ? "📦" : "💰"} text={`${ledgerView} 내역이 없습니다`} sub={ledgerView === "매입" ? "아래 + 버튼으로 매입을 추가하세요" : "매입 카드의 '판매 등록' 버튼을 눌러보세요"} />
+            : grouped.map(([date, items]) => {
+                const dayBuy    = items.filter(e => e.type === "buy").reduce((s, e) => s + e.totalPrice, 0);
+                const daySell   = items.filter(e => e.type === "sell").reduce((s, e) => s + (e.salePrice * (e.sellQty || 1)), 0);
+                const dayProfit = items.filter(e => e.type === "sell").reduce((s, e) => {
+                  const sq = e.sellQty || 1;
+                  const bq = parseInt(e.qty) || 1;
+                  const buyEach = bq > 0 ? Math.round(e.buyPrice / bq) : 0;
+                  return s + (e.salePrice * sq) - (buyEach * sq);
+                }, 0);
+                return (
+                  <div key={date} style={{ marginBottom: 20 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, padding: "0 2px" }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: "#374151" }}>📅 {date}</span>
+                      <div style={{ display: "flex", gap: 8, fontSize: 11 }}>
+                        {dayBuy > 0 && <span style={{ color: "#3B82F6" }}>매입 {fmt(dayBuy)}</span>}
+                        {daySell > 0 && <span style={{ color: "#EC4899" }}>판매 {fmt(daySell)}</span>}
+                        {dayProfit !== 0 && <span style={{ color: dayProfit >= 0 ? "#10B981" : "#EF4444" }}>수익 {fmt(dayProfit)}</span>}
+                      </div>
+                    </div>
+                    {items.map(e =>
+                      e.type === "buy"
+                        ? <BuyCard key={e.id} e={e} onEdit={editEntry} onDelete={del} onSell={openSellFromBuy}
+                            soldQty={entries.filter(s => s.type === "sell" && s.buyId === e.id).reduce((sum, s) => sum + (s.sellQty || 1), 0)} />
+                        : <SellCard key={e.id} e={e} onEdit={editEntry} onDelete={del} />
+                    )}
+                  </div>
+                );
+              })}
+        </div>
+      )}
+
+      {/* ── 기간별 ── */}
+      {tab === "기간별" && (
+        <div style={{ padding: "14px 16px" }}>
+          <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+            {["일별", "주별", "월별"].map(p => (
+              <button key={p} onClick={() => setPeriodTab(p)} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 700, background: periodTab === p ? "linear-gradient(135deg,#6D28D9,#DB2777)" : "#1A1A1A", color: periodTab === p ? "#fff" : "#444" }}>{p}</button>
+            ))}
+          </div>
+          {periodData.length === 0
+            ? <Empty icon="📊" text="데이터가 없습니다" sub="거래를 추가하면 기간별 합산이 표시됩니다" />
+            : periodData.map(d => <PeriodBar key={d.key} {...d} />)}
+        </div>
+      )}
+
+      {/* ── 검색 ── */}
+      {tab === "검색" && (
+        <div style={{ padding: "14px 16px" }}>
+          <input value={searchQ} onChange={e => setSearchQ(e.target.value)} placeholder="🔍  모델명, 브랜드, 소싱처 검색…" style={{ ...IS, fontSize: 14, marginBottom: 14 }} />
+          {!searchQ.trim()
+            ? <Empty icon="🔍" text="검색어를 입력하세요" sub="모델명 검색 시 매입·판매 내역과 날짜가 함께 표시됩니다" />
+            : searchRes.length === 0
+              ? <Empty icon="😅" text="검색 결과가 없습니다" sub="" />
+              : searchRes.map(e => (
+                <div key={e.id}>
+                  <div style={{ fontSize: 11, color: "#374151", marginBottom: 4, marginLeft: 2 }}>📅 {e.date}</div>
+                  {e.type === "buy"
+                    ? <BuyCard e={e} onEdit={editEntry} onDelete={del} onSell={openSellFromBuy}
+                        soldQty={entries.filter(s => s.type === "sell" && s.buyId === e.id).reduce((sum, s) => sum + (s.sellQty || 1), 0)} />
+                    : <SellCard e={e} onEdit={editEntry} onDelete={del} />}
+                </div>
+              ))}
+        </div>
+      )}
+
+      {/* ── 통계 ── */}
+      {tab === "통계" && (
+        <div style={{ padding: "14px 16px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
+            {[
+              { label: "총 매입금액",  value: fmt(stats.totalBuy),    color: "#3B82F6", bg: "#1D4ED811" },
+              { label: "총 판매금액",  value: fmt(stats.totalSell),   color: "#EC4899", bg: "#BE185D11" },
+              { label: "총 수익",      value: fmt(stats.totalProfit), color: stats.totalProfit >= 0 ? "#10B981" : "#EF4444", bg: "#06471711" },
+              { label: "전체 마진율",  value: fmtPct(stats.margin),   color: "#F59E0B", bg: "#78350F11" },
+              { label: "총 매입수량",  value: `${stats.qty}개`,       color: "#A78BFA", bg: "#4C1D9511" },
+              { label: "판매 건수",    value: `${entries.filter(e=>e.type==="sell").length}건`, color: "#F472B6", bg: "#BE185D11" },
+            ].map(c => (
+              <div key={c.label} style={{ background: c.bg, border: `1px solid ${c.color}22`, borderRadius: 12, padding: "14px 16px" }}>
+                <div style={{ fontSize: 11, color: "#333", marginBottom: 6 }}>{c.label}</div>
+                <div style={{ fontSize: 16, fontWeight: 700, color: c.color }}>{c.value}</div>
+              </div>
+            ))}
+          </div>
+          {Object.keys(stats.byBrand).length > 0 && (
+            <div style={{ background: "#111", borderRadius: 12, padding: 16, border: "1px solid #1A1A1A" }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#444", marginBottom: 12 }}>브랜드별 매입 현황</div>
+              {Object.entries(stats.byBrand).sort((a,b)=>b[1].amt-a[1].amt).map(([brand, d]) => (
+                <div key={brand} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, paddingBottom: 10, borderBottom: "1px solid #1A1A1A" }}>
+                  <span style={{ fontSize: 13, color: "#818CF8", fontWeight: 700 }}>{brand}</span>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 13, color: "#E0E0E0", fontWeight: 600 }}>{fmt(d.amt)}</div>
+                    <div style={{ fontSize: 11, color: "#333", marginTop: 2 }}>{d.qty}개 · 개당 {fmt(Math.round(d.amt/d.qty))}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── 카드별 ── */}
+      {tab === "카드별" && (
+        <div style={{ padding: "14px 16px" }}>
+          {/* 카드별 매입 합계 */}
+          {(() => {
+            const buys = entries.filter(e => e.type === "buy");
+            const byCard = {};
+            buys.forEach(e => {
+              const card = e.card || "미입력";
+              if (!byCard[card]) byCard[card] = { amt: 0, qty: 0, count: 0 };
+              byCard[card].amt += e.totalPrice;
+              byCard[card].qty += e.qty;
+              byCard[card].count += 1;
+            });
+            const total = Object.values(byCard).reduce((s, v) => s + v.amt, 0);
+            const CARD_C = {
+              "롯데카드": "#ED1C24", "신한카드": "#0046FF", "삼성카드": "#1428A0",
+              "현대카드": "#888888", "KB국민카드": "#FFBC00", "우리카드": "#007CC2",
+              "하나카드": "#009B77", "BC카드": "#FF6600", "NH농협카드": "#4CAF50",
+            };
+            const getColor = (card) => {
+              for (const [k, v] of Object.entries(CARD_C))
+                if (card?.includes(k.replace("카드",""))) return v;
+              return "#888";
+            };
+            if (Object.keys(byCard).length === 0) return (
+              <div style={{ textAlign: "center", padding: "60px 20px" }}>
+                <div style={{ fontSize: 40, marginBottom: 10 }}>💳</div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: "#2A2A2A" }}>매입 내역이 없습니다</div>
+              </div>
+            );
+            return (
+              <>
+                {/* 전체 합계 */}
+                <div style={{ background: "#161616", borderRadius: 12, padding: "14px 16px", marginBottom: 14, border: "1px solid #222" }}>
+                  <div style={{ fontSize: 11, color: "#555", marginBottom: 6 }}>전체 매입 합계</div>
+                  <div style={{ fontSize: 20, fontWeight: 800, color: "#F0F0F0" }}>{total.toLocaleString()}원</div>
+                </div>
+                {/* 카드별 리스트 */}
+                {Object.entries(byCard).sort((a,b) => b[1].amt - a[1].amt).map(([card, d]) => {
+                  const pct = total > 0 ? Math.round(d.amt / total * 100) : 0;
+                  const color = getColor(card);
+                  return (
+                    <div key={card} style={{ background: "#111", borderRadius: 12, padding: "16px", marginBottom: 10, border: `1px solid ${color}22` }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <div style={{ width: 10, height: 10, borderRadius: "50%", background: color }} />
+                          <span style={{ fontSize: 14, fontWeight: 700, color: color }}>{card}</span>
+                        </div>
+                        <span style={{ fontSize: 12, color: "#444" }}>{pct}%</span>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 10 }}>
+                        <div style={{ background: "#0A0A0A", borderRadius: 8, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 10, color: "#333", marginBottom: 3 }}>매입금액</div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: "#F0F0F0" }}>{d.amt.toLocaleString()}원</div>
+                        </div>
+                        <div style={{ background: "#0A0A0A", borderRadius: 8, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 10, color: "#333", marginBottom: 3 }}>수량</div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: "#60A5FA" }}>{d.qty}개</div>
+                        </div>
+                        <div style={{ background: "#0A0A0A", borderRadius: 8, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 10, color: "#333", marginBottom: 3 }}>거래건수</div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: "#A78BFA" }}>{d.count}건</div>
+                        </div>
+                      </div>
+                      {/* 비율 바 */}
+                      <div style={{ height: 6, background: "#1A1A1A", borderRadius: 3 }}>
+                        <div style={{ height: "100%", width: `${pct}%`, background: color, borderRadius: 3, transition: "width 0.5s" }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* FAB */}
+      <button onClick={() => setModal({ type: "buy", data: emptyBuy() })} style={{
+        position: "fixed", bottom: 28, right: 20, width: 54, height: 54, borderRadius: "50%",
+        background: "linear-gradient(135deg,#6D28D9,#2563EB)", border: "none", color: "#fff",
+        fontSize: 24, cursor: "pointer", boxShadow: "0 4px 24px #6D28D966", zIndex: 50,
+        display: "flex", alignItems: "center", justifyContent: "center",
+      }}>+</button>
+
+      {modal?.type === "buy"  && <BuyForm  init={modal.data} onSave={save} onClose={() => setModal(null)} />}
+      {modal?.type === "sell" && <SellForm init={modal.data} onSave={save} onClose={() => setModal(null)} />}
+    </div>
+  );
+}
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
